@@ -44,19 +44,19 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             BASE="${{ github.event.pull_request.base.sha }}"
             git fetch origin "$BASE"
-            git diff --name-only "$BASE" HEAD > changed_files.txt
+            git diff --diff-filter=d --name-only "$BASE" HEAD > changed_files.txt
           elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
             BEFORE="$(jq -r '.before // empty' "$GITHUB_EVENT_PATH")"
             AFTER="$(jq -r '.after // empty' "$GITHUB_EVENT_PATH")"
             if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
               git fetch origin "$BEFORE" 2>/dev/null || true
               if git cat-file -e "$BEFORE" 2>/dev/null; then
-                git diff --name-only "$BEFORE" "$AFTER" > changed_files.txt
+                git diff --diff-filter=d --name-only "$BEFORE" "$AFTER" > changed_files.txt
               else
-                git diff-tree --root --no-commit-id --name-only -r HEAD > changed_files.txt
+                git diff-tree --diff-filter=d --root --no-commit-id --name-only -r HEAD > changed_files.txt
               fi
             else
-              git diff-tree --root --no-commit-id --name-only -r HEAD > changed_files.txt
+              git diff-tree --diff-filter=d --root --no-commit-id --name-only -r HEAD > changed_files.txt
             fi
           fi
 
@@ -108,9 +108,10 @@ jobs:
           fi
 
           echo "检查以下文件:"
-          printf '  %s\n' ${_files}
+          read -r -a files <<< "$_files"
+          printf '  %s\n' "${files[@]}"
 
-          shellcheck --severity=warning ${_files}
+          shellcheck --severity=warning "${files[@]}"
 
   bash-syntax:
     name: Bash Syntax

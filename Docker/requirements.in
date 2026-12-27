@@ -1,0 +1,38 @@
+# Linux x86-64，CPython 3.12。三份 wheel 来自独立的 ALAS-Wheels 发布。
+cnocr @ https://github.com/NEANC/ALAS-Wheels/releases/download/cp312-alas2/cnocr-1.2.3.1%2Balas2-py3-none-any.whl#sha256=7117eeca44ecdedd16aae0511ef13067f76dbd6060242c3c0aab100867066ed6
+mxnet @ https://github.com/NEANC/ALAS-Wheels/releases/download/cp312-alas2/mxnet-1.9.1%2Balas2-cp312-cp312-linux_x86_64.whl#sha256=603b65fc79c3768a2bca980ae724ccc5d6a4d3acdb5a433c434a419ca59b23a4
+opencv-python-headless @ https://github.com/NEANC/ALAS-Wheels/releases/download/cp312-alas2/opencv_python_headless-4.11.0.86%2Balas2-cp312-cp312-linux_x86_64.whl#sha256=7abe86773d5df88609f43551974bfb81c1b5c4e627ddd371f90ca8db007f26cb
+numpy==1.26.4
+scipy==1.12.0
+pillow==10.4.0
+imageio==2.27.0
+
+# 设备与视频。adbutils 直接导入 pkg_resources，保留兼容版本。
+setuptools==70.3.0
+adbutils==0.11.0
+uiautomator2==2.16.17
+uiautomator2cache==0.3.0.1
+wrapt==1.16.0
+lz4==4.3.3
+av==12.3.0
+psutil==5.9.8
+
+# 日志、调度和推送。Bark 消息加密依赖 PyCryptodome。
+rich==11.2.0
+tqdm==4.65.0
+jellyfish==1.1.3
+pyyaml==6.0.2
+inflection==0.5.1
+pydantic==1.10.21
+aiofiles==23.1.0
+onepush==1.4.0
+pycryptodome==3.21.0
+pypresence==4.2.1
+
+# WebUI 和远程调用。minitouch 直接使用 websockets。
+pywebio==1.6.2
+starlette==0.14.2
+zerorpc==0.6.3
+pyzmq==26.2.0
+uvicorn==0.17.6
+websockets==13.1

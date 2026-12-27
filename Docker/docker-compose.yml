@@ -1,6 +1,6 @@
 services:
   alas:
-    image: ghcr.io/neanc/alas-pixi-alpine:latest
+    image: ghcr.io/neanc/alas-uv:latest
     container_name: alas
     restart: unless-stopped
     environment:
@@ -15,19 +15,11 @@ services:
 
     volumes:
       # 将宿主机上的 AzurLaneAutoScript 目录挂载到容器内
-      - ./AzurLaneAutoScript:/AzurLaneAutoScript
-
-      # 分离 Pixi 虚拟环境到独立卷（避免 pixi 虚拟环境写入 ALAS 仓库）
-      - alas-pixi-env:/AzurLaneAutoScript/.pixi
+      - ${ALAS_REPO_PATH:-./AzurLaneAutoScript}:/AzurLaneAutoScript
     networks:
       - alas-network
     ports:
       - "22267:22267"
-
-# 分离的 Pixi 环境卷
-volumes:
-  alas-pixi-env:
-   driver: local
 
 # 网络配置
 networks:
