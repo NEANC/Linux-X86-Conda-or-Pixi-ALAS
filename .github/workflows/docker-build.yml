@@ -7,25 +7,38 @@ on:
   pull_request:
     paths:
       - "Docker/**"
-      - "Pixi/pixi.toml"
-      - ".github/workflows/docker-build.yml"
       - "!Docker/*.md"
+      - ".dockerignore"
+      - ".github/workflows/docker-build.yml"
   workflow_dispatch:
+    inputs:
+      runtime:
+        description: 选择要构建和验证的运行镜像
+        type: choice
+        default: slim
+        options:
+          - slim
+          - alpine
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/alas-pixi-alpine
-  ARTIFACT_NAME: alas-pixi-image.tar.gz
-  IMAGE_TAG: alas-pixi-alpine:ci-test
+  IMAGE_NAME: ${{ github.repository_owner }}/alas-uv
+  IMAGE_TAG: alas-uv:ci-test
+  ARTIFACT_NAME: alas-uv-image.tar.gz
 
 jobs:
   build:
-    name: 构建镜像
+    name: 构建 Python 3.12 镜像
     runs-on: ubuntu-latest
+    env:
+      RUNTIME: ${{ inputs.runtime || 'slim' }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v6
@@ -38,75 +51,38 @@ jobs:
         with:
           context: .
           file: Docker/Dockerfile
+          build-args: RUNTIME=${{ env.RUNTIME }}
           platforms: linux/amd64
           load: true
           tags: ${{ env.IMAGE_TAG }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=alas-uv
+          cache-to: type=gha,scope=alas-uv,mode=max
 
-      - name: 转换镜像为单层
+      - name: 导出镜像
+        shell: bash
         run: |
-          set -eu
-
-          echo "========== 导出镜像 rootfs =========="
-          docker create --name flat-tmp ${{ env.IMAGE_TAG }}
-          docker export flat-tmp -o /tmp/alas-rootfs.tar
-          docker rm flat-tmp
-
-          _size_raw=$(stat -c '%s' /tmp/alas-rootfs.tar 2>/dev/null || echo "?")
-          _size_human=$(numfmt --to=iec --suffix=B "${_size_raw}" 2>/dev/null || echo "${_size_raw} bytes")
-          echo "rootfs tar 大小: ${_size_human}"
-
-          echo ""
-          echo "========== 导入为单层镜像 =========="
-          docker import /tmp/alas-rootfs.tar alas-pixi-alpine:flat-rootfs
-          rm -f /tmp/alas-rootfs.tar
-
-          echo ""
-          echo "========== 注入容器元数据 =========="
-          docker build -f Docker/Dockerfile.flat \
-            --build-arg FLAT_BASE=alas-pixi-alpine:flat-rootfs \
-            -t ${{ env.IMAGE_TAG }} .
-
-          echo ""
-          echo "========== 镜像对比 =========="
-          docker images --filter reference='alas-pixi-alpine:*' \
-            --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedAt}}"
-
-          _orig_size=$(docker image inspect -f '{{.Size}}' ${{ env.IMAGE_TAG }} 2>/dev/null || echo "0")
-          _orig_human=$(numfmt --to=iec --suffix=B "${_orig_size}" 2>/dev/null || echo "${_orig_size} bytes")
-          echo "FLAT_SIZE=${_orig_human}" >> $GITHUB_ENV
-          echo "FLAT_SIZE_BYTES=${_orig_size}" >> $GITHUB_ENV
-
-      - name: 导出镜像为产物
-        run: |
-          set -eu
-          echo "========== 导出单层镜像 =========="
-          docker save ${{ env.IMAGE_TAG }} | gzip > "${{ env.ARTIFACT_NAME }}"
-
-          _size_gz=$(stat -c '%s' "${{ env.ARTIFACT_NAME }}" 2>/dev/null || echo "?")
-          _size_human=$(numfmt --to=iec --suffix=B "${_size_gz}" 2>/dev/null || echo "${_size_gz} bytes")
-          echo "gzip 产物大小: ${_size_human}"
-
-          _ratio="0"
-          if [ "${_size_gz}" != "?" ] && [ -n "${FLAT_SIZE_BYTES:-}" ] && [ "${FLAT_SIZE_BYTES}" != "0" ]; then
-            _ratio=$(awk "BEGIN {printf \"%.1f\", ${_size_gz} * 100 / ${FLAT_SIZE_BYTES}}")
-            echo "压缩率: ${_ratio}% (镜像 ${FLAT_SIZE:-?} → gzip ${_size_human})"
-          else
-            echo "镜像盘上大小: ${FLAT_SIZE:-?}"
-          fi
+          docker save "$IMAGE_TAG" | gzip -6 > "$ARTIFACT_NAME"
+          {
+            echo "### $RUNTIME"
+            docker image inspect --format '{{.Size}}' "$IMAGE_TAG" | awk '{printf "镜像大小 %.1f MiB\n\n", $1 / 1048576}'
+            stat -c %s "$ARTIFACT_NAME" | awk '{printf "压缩归档 %.1f MiB\n", $1 / 1048576}'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 上传镜像产物
         uses: actions/upload-artifact@v7
         with:
-          name: alas-pixi-image
+          name: alas-uv-image
           path: ${{ env.ARTIFACT_NAME }}
           retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
   test:
-    name: 镜像测试
+    name: 验证 ALAS 运行环境
     needs: build
     runs-on: ubuntu-latest
+    env:
+      ALAS_REPO_PATH: ${{ github.workspace }}/AzurLaneAutoScript
     steps:
       - name: 检出仓库
         uses: actions/checkout@v6
@@ -114,74 +90,43 @@ jobs:
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
-          name: alas-pixi-image
+          name: alas-uv-image
 
       - name: 加载镜像
-        run: |
-          set -eu
-          gunzip -c "${{ env.ARTIFACT_NAME }}" | docker load
-          docker images --filter reference='alas-pixi-alpine:*'
+        run: docker load -i "$ARTIFACT_NAME"
 
       - name: 克隆 ALAS 仓库
         uses: actions/checkout@v6
         with:
           repository: LmeSzinc/AzurLaneAutoScript
           path: AzurLaneAutoScript
+          persist-credentials: false
 
-      - name: 启动容器并运行测试
+      - name: 启动 ALAS 并验证 WebUI、视频解码器和 OCR
         env:
-          ALAS_REPO_PATH: ${{ github.workspace }}/AzurLaneAutoScript
           ALAS_TEST_IMAGE: ${{ env.IMAGE_TAG }}
         run: |
-          set -eu
-
-          echo "========== 启动测试容器 =========="
           docker compose -f Docker/docker-compose.test.yml up -d
+          curl --fail --silent --show-error --output /dev/null \
+            --retry 30 --retry-delay 2 --retry-all-errors --max-time 3 \
+            http://127.0.0.1:22267/
+          docker exec -i alas-test python - < Docker/test.py
 
-          echo ""
-          echo "等待 Pixi 环境部署与 ALAS 启动..."
-          sleep 45
-
-          echo ""
-          echo "========== 容器状态 =========="
-          docker ps -a --filter name=alas-test \
-            --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
-
-          echo ""
-          echo "========== 容器日志 =========="
-          docker logs alas-test 2>&1
-
-          echo ""
-          if docker ps --filter name=alas-test --format '{{.Names}}' | grep -q alas-test; then
-            echo "========== ✅ 容器运行正常，测试通过 =========="
-          else
-            echo "========== ❌ 容器已退出，测试失败 =========="
-            exit 1
-          fi
-
-      - name: 清理测试资源
+      - name: 输出日志并清理测试资源
         if: always()
         run: |
-          echo "========== 测试镜像占用 =========="
-          docker images --filter reference='${{ env.IMAGE_TAG }}' \
-            --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}"
-          echo ""
-          docker compose -f Docker/docker-compose.test.yml down -v 2>/dev/null || true
-          docker rm -f alas-test 2>/dev/null || true
+          docker compose -f Docker/docker-compose.test.yml logs
+          docker compose -f Docker/docker-compose.test.yml down
 
   publish:
-    name: 发布镜像
+    name: 发布已验证的镜像
     needs: test
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-
     steps:
-      - name: 检出仓库
-        uses: actions/checkout@v6
-
       - name: 登录 GitHub Container Registry
         uses: docker/login-action@v4
         with:
@@ -202,22 +147,15 @@ jobs:
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
-          name: alas-pixi-image
-
-      - name: 加载镜像
-        run: |
-          set -eu
-          gunzip -c "${{ env.ARTIFACT_NAME }}" | docker load
-          docker images --filter reference='alas-pixi-alpine:*'
+          name: alas-uv-image
 
       - name: 推送镜像到 Registry
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          set -eu
-
-          echo "========== 推送单层镜像 =========="
+          docker load -i "$ARTIFACT_NAME"
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
-            echo "打标签并推送: ${tag}"
-            docker tag ${{ env.IMAGE_TAG }} "${tag}"
-            docker push "${tag}"
-          done <<< "${{ steps.meta.outputs.tags }}"
+            docker tag "$IMAGE_TAG" "$tag"
+            docker push "$tag"
+          done <<< "$TAGS"

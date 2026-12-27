@@ -2,7 +2,7 @@
 
 > [!TIP]
 > 现提供 Shell 脚本，请前往 [Shell 脚本库](./Shell/README.md) 查看详细说明  
-> 现提供 Docker 镜像，请前往 [Docker 镜像库](./Docker/README.md) 查看详细说明
+> 使用 Docker 部署时，请参阅 [Python 3.12 和 uv 镜像的构建与运行说明](./Docker/README.md)。
 
 在 X86_64 Linux 中使用 Conda 或 Pixi 安装与配置 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 的指南
 

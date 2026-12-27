@@ -1,6 +1,6 @@
 services:
   alas:
-    image: ${ALAS_TEST_IMAGE:-ghcr.io/neanc/alas-pixi-alpine:latest}
+    image: ${ALAS_TEST_IMAGE:-ghcr.io/neanc/alas-uv:latest}
     container_name: alas-test
 
     environment:
@@ -11,4 +11,4 @@ services:
       - ${ALAS_REPO_PATH:-./AzurLaneAutoScript}:/AzurLaneAutoScript
 
     ports:
-      - "22267:22267"
+      - "127.0.0.1:22267:22267"

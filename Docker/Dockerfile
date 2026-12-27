@@ -1,136 +1,68 @@
-ARG ALPINE_VERSION=3.21
+ARG RUNTIME=slim
 
-# 构建阶段：下载并安装 glibc、Pixi、预构建 Pixi 虚拟环境
-FROM alpine:${ALPINE_VERSION} AS builder
+FROM scratch AS wheels
+ADD --checksum=sha256:98269cfc89758ad9fbdd7fadbc4c3dd5616ece28d2503d35ba387f35b74cea72 \
+    https://github.com/NEANC/ALAS-Wheels/releases/download/cp312-runtime-1/ALAS-cp312-linux_x86_64.zip /runtime.zip
 
-ARG HTTP_PROXY
-ARG HTTPS_PROXY
-ARG NO_PROXY
-ARG ALPINE_GLIBC_VERSION=2.35-r1
-
-ENV PATH="/root/.pixi/bin:${PATH}" \
-    CONDA_OVERRIDE_GLIBC="2.28"
-
-COPY Docker/builder-proxy.sh /tmp/builder-proxy.sh
-RUN chmod +x /tmp/builder-proxy.sh
-
-# 步骤1：安装系统依赖（启用 community 仓库以支持 gcompat）
-RUN set -eu; \
-    . /tmp/builder-proxy.sh; \
-    echo "https://dl-cdn.alpinelinux.org/alpine/v$(cut -d. -f1,2 /etc/alpine-release)/community" >> /etc/apk/repositories; \
-    apk update; \
-    apk add --no-cache \
-        git \
-        curl \
-        ca-certificates \
-        tar \
-        xz \
-        bash; \
-    update-ca-certificates || true
-
-# 步骤2：安装 gcompat（glibc 兼容层）
-RUN set -eu; \
-    . /tmp/builder-proxy.sh; \
-    apk add --no-cache gcompat
-
-# 步骤3：安装 sgerrand glibc（conda linux-64 Python 运行时依赖）
-RUN set -eu; \
-    . /tmp/builder-proxy.sh; \
-    mkdir -p /etc/apk/keys /lib64 /tmp/glibc; \
-    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 180 \
-        -o /etc/apk/keys/sgerrand.rsa.pub \
-        https://alpine-pkgs.sgerrand.com/sgerrand.rsa.pub; \
-    GLIBC_URL="https://github.com/sgerrand/alpine-pkg-glibc/releases/download/${ALPINE_GLIBC_VERSION}"; \
-    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 180 \
-        -o "/tmp/glibc/glibc-${ALPINE_GLIBC_VERSION}.apk" \
-        "${GLIBC_URL}/glibc-${ALPINE_GLIBC_VERSION}.apk"; \
-    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 180 \
-        -o "/tmp/glibc/glibc-bin-${ALPINE_GLIBC_VERSION}.apk" \
-        "${GLIBC_URL}/glibc-bin-${ALPINE_GLIBC_VERSION}.apk"; \
-    apk add --force-overwrite \
-        "/tmp/glibc/glibc-${ALPINE_GLIBC_VERSION}.apk" \
-        "/tmp/glibc/glibc-bin-${ALPINE_GLIBC_VERSION}.apk"; \
-    ln -sf /usr/glibc-compat/lib/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2; \
-    rm -rf /tmp/glibc
-
-# 步骤4：安装 Pixi
-RUN set -eu; \
-    . /tmp/builder-proxy.sh; \
-    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 180 \
-        -o /tmp/pixi-install.sh \
-        https://pixi.sh/install.sh; \
-    sh /tmp/pixi-install.sh; \
-    rm -f /tmp/pixi-install.sh; \
-    pixi --version
-
-# 步骤5：预构建 Pixi 虚拟环境
-RUN mkdir -p /opt/alas-pixi-env
-
-COPY Pixi/pixi.toml /opt/alas-pixi-env/pixi.toml
+FROM python:3.12.16-slim-bookworm AS runtime-slim
 
 RUN set -eu; \
-    . /tmp/builder-proxy.sh; \
-    cd /opt/alas-pixi-env; \
-    pixi install --manifest-path pixi.toml; \
-    ./.pixi/envs/default/bin/python -V; \
-    _pe=".pixi/envs/default"; \
-    find "${_pe}" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true; \
-    find "${_pe}" -type d -name tests -exec rm -rf {} + 2>/dev/null || true; \
-    find "${_pe}" -type d -name test -exec rm -rf {} + 2>/dev/null || true; \
-    rm -rf "${_pe}/share" "${_pe}/include" 2>/dev/null || true; \
-    find "${_pe}" -name '*.a' -delete 2>/dev/null || true; \
-    find "${_pe}" -name '*.la' -delete 2>/dev/null || true; \
-    rm -rf /root/.cache/pip /root/.cache/pixi 2>/dev/null || true
+    export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" \
+           https_proxy="${https_proxy:-${HTTPS_PROXY:-${HTTP_PROXY:-}}}" \
+           no_proxy="${no_proxy:-${NO_PROXY:-}}"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends adb ca-certificates curl git iproute2 libgomp1; \
+    rm -rf /var/lib/apt/lists/*
 
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+# 安装时断网，压缩包和解压后的 wheel 都不进入运行镜像。
+RUN --network=none --mount=from=wheels,target=/input --mount=type=tmpfs,target=/tmp \
+    export VIRTUAL_ENV=/opt/venv UV_PYTHON_DOWNLOADS=never UV_OFFLINE=1 UV_LINK_MODE=copy \
+    && python -m zipfile -e /input/runtime.zip /tmp/wheels \
+    && uv venv --python /usr/local/bin/python /opt/venv \
+    && uv pip sync --no-cache --no-index --find-links /tmp/wheels --only-binary :all: \
+        --require-hashes /tmp/wheels/requirements.txt \
+    && uv pip check
 
-# 运行阶段：仅保留运行时必需的文件
-FROM alpine:${ALPINE_VERSION}
+# PyAV 和自编译的原生库需要 glibc，保留 Debian 的加载器和库目录。
+FROM runtime-slim AS glibc
+RUN <<'SH'
+set -eu
+lib=/lib/x86_64-linux-gnu
+mkdir -p /runtime/lib64 "/runtime$lib" /runtime/usr/bin
+cp -L /usr/bin/adb /runtime/usr/bin/
+cp -L /lib64/ld-linux-x86-64.so.2 /runtime/lib64/
+ldd /usr/bin/adb /usr/local/bin/python3.12 /usr/local/lib/python3.12/lib-dynload/*.so > /tmp/linked
+awk '$3 ~ /^\/(usr\/)?lib\/x86_64-linux-gnu\// {print $3}' /tmp/linked | sort -u | xargs cp -L -t "/runtime$lib"
+# Python 扩展和 DNS 解析还会在运行时加载这些库。
+for soname in libstdc++.so.6 libgcc_s.so.1 libgomp.so.1 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnss_dns.so.2 libnss_files.so.2; do
+    cp -L "$lib/$soname" "/runtime$lib/"
+done
+ln -s /usr/local/lib/libpython3.12.so.1.0 "/runtime$lib/libpython3.12.so.1.0"
+SH
 
-LABEL org.opencontainers.image.title="ALAS Pixi Runtime (Alpine)"
-LABEL org.opencontainers.image.description="Alpine Linux 下基于 Pixi 的 AzurLaneAutoScript 运行环境，ALAS 本体通过卷挂载传入"
-LABEL org.opencontainers.image.source="https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS"
-LABEL maintainer="NEANC"
+FROM alpine:3.25 AS runtime-alpine
+RUN apk add --no-cache bash ca-certificates curl git iproute2 tzdata
+COPY --from=glibc /runtime/ /
+COPY --from=runtime-slim /usr/local/ /usr/local/
+COPY --from=runtime-slim /opt/ /opt/
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    SSL_CERT_DIR=/etc/ssl/certs
 
-ARG HTTP_PROXY
-ARG HTTPS_PROXY
-ARG NO_PROXY
+FROM runtime-${RUNTIME} AS final
+LABEL org.opencontainers.image.title="ALAS Python 3.12 + uv" \
+      org.opencontainers.image.source="https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS"
 
-ENV LANG=C.UTF-8 \
-    PATH="/root/.pixi/bin:${PATH}" \
-    CONDA_OVERRIDE_GLIBC="2.28" \
-    ALAS_DIR="/AzurLaneAutoScript" \
-    ALAS_PIXI_PREBUILT="/opt/alas-pixi-env"
+ENV ALAS_DIR=/AzurLaneAutoScript \
+    LANG=C.UTF-8 \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_PYTHON_DOWNLOADS=never
 
-COPY --from=builder /usr/glibc-compat /usr/glibc-compat
-COPY --from=builder /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2
-COPY --from=builder /root/.pixi /root/.pixi
-COPY --from=builder /opt/alas-pixi-env /opt/alas-pixi-env
-
-COPY Docker/builder-proxy.sh /tmp/builder-proxy.sh
-RUN chmod +x /tmp/builder-proxy.sh
-
-RUN set -eu; \
-    . /tmp/builder-proxy.sh; \
-    echo "https://dl-cdn.alpinelinux.org/alpine/v$(cut -d. -f1,2 /etc/alpine-release)/community" >> /etc/apk/repositories; \
-    apk update; \
-    apk add --no-cache \
-        git \
-        android-tools \
-        curl \
-        ca-certificates \
-        libstdc++ \
-        libgcc \
-        iproute2 \
-        bash; \
-    update-ca-certificates || true; \
-    rm -rf /var/cache/apk/*
-
-COPY Docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
-
+COPY --chmod=755 Docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 WORKDIR /AzurLaneAutoScript
-
 EXPOSE 22267
-
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["start"]
