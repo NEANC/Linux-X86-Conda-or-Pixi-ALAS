@@ -1,6 +1,12 @@
-# 在 Docker 中运行 ALAS
+# ALAS-Alpine-Runtime
 
-镜像面向 Linux x86-64，默认使用 `python:3.12.16-slim-bookworm`，也可选用 Alpine 3.25。构建时由 uv 将依赖安装到 `/opt/venv`。启动时直接运行 `python gui.py`，只需要挂载 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 目录。
+从 `v0.2.0` 起，Alpine 镜像从 `ghcr.io/neanc/alas-pixi-alpine` 迁移到 `ghcr.io/neanc/alas-alpine-runtime`。旧地址保留历史版本。使用旧版 Compose 的用户需要更新 `image` 字段。新地址的 `latest` 跟随稳定版，也可以固定版本。
+
+```bash
+docker pull ghcr.io/neanc/alas-alpine-runtime:v0.2.0
+```
+
+镜像面向 Linux x86-64，默认使用 Alpine 3.25 和 glibc，也可选用 Debian Slim。构建时由 uv 将 Python 3.12 的依赖安装到 `/opt/venv`。启动时直接运行 `python gui.py`，只需要挂载 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 目录。
 
 两个镜像使用同一份 [ALAS-Wheels 离线包](https://github.com/NEANC/ALAS-Wheels/releases/tag/cp312-runtime-1)，包含 72 个 wheel。OpenCV、MXNet 和 CnOCR 使用 ALAS 专用版本。镜像使用 CPU 识别，当前不支持 NPU。请保留原有环境，核对常用任务后再切换。建议只在受信任的网络中开放 WebUI。
 
@@ -12,7 +18,7 @@
 git clone https://github.com/LmeSzinc/AzurLaneAutoScript.git ../AzurLaneAutoScript
 export ALAS_REPO_PATH="$(cd ../AzurLaneAutoScript && pwd)"
 
-docker build -f Docker/Dockerfile -t ghcr.io/neanc/alas-uv:latest .
+docker build -f Docker/Dockerfile -t ghcr.io/neanc/alas-alpine-runtime:latest .
 docker compose -f Docker/docker-compose.yml up -d --pull never
 docker compose -f Docker/docker-compose.yml logs -f
 ```
@@ -21,18 +27,18 @@ docker compose -f Docker/docker-compose.yml logs -f
 
 首次构建需要 BuildKit 访问镜像仓库、系统软件源和 GitHub Releases。本机无需另外安装 Python 或 uv。如需为系统包安装设置代理，在 `docker build` 中加入 `--build-arg HTTP_PROXY=http://proxy:8080 --build-arg HTTPS_PROXY=http://proxy:8080`。远程 `ADD` 下载使用构建器自身的网络配置。
 
-## 试用 Alpine
+## 选用 Debian Slim
 
 先按上文设置 `ALAS_REPO_PATH`，停止使用同一目录或端口的旧容器。以下命令使用独立的本地标签，按 Ctrl+C 结束试用。
 
 ```bash
-docker build -f Docker/Dockerfile --build-arg RUNTIME=alpine -t alas-uv:alpine .
-docker run --rm --name alas-alpine \
+docker build -f Docker/Dockerfile --build-arg RUNTIME=slim -t alas-runtime:slim .
+docker run --rm --name alas-slim \
   -v "$ALAS_REPO_PATH:/AzurLaneAutoScript" \
-  -p 127.0.0.1:22267:22267 -e TZ=Asia/Shanghai alas-uv:alpine
+  -p 127.0.0.1:22267:22267 -e TZ=Asia/Shanghai alas-runtime:slim
 ```
 
-原生 Alpine 使用 musl，当前 PyAV 和自编译的 Linux wheel 依赖 glibc。因此 Alpine 版从 Slim 构建阶段复制 Python、uv、虚拟环境、ADB 及所需的 glibc 库。升级 Python 或二进制依赖后，需要重新验证这些库是否齐全。日常部署建议使用 Slim。
+原生 Alpine 使用 musl，当前 PyAV 和自编译的 Linux wheel 依赖 glibc。因此 Alpine 版从 Slim 构建阶段复制 Python、uv、虚拟环境、ADB 及所需的 glibc 库。升级 Python 或二进制依赖后，需要重新验证这些库是否齐全。
 
 ### 体积对比
 
@@ -67,7 +73,7 @@ Slim 更换依赖后减少 85.3 MiB（10.7%）。使用同一离线包时，Alpi
 
 ## 使用已发布镜像
 
-当 GHCR 上有 `ghcr.io/neanc/alas-uv:latest` 后，可直接使用以下命令。将挂载路径替换为存放 `gui.py` 的目录。
+将挂载路径替换为存放 `gui.py` 的目录。
 
 ```bash
 docker run -d --name alas \
@@ -75,7 +81,7 @@ docker run -d --name alas \
   -p 127.0.0.1:22267:22267 \
   -e TZ=Asia/Shanghai \
   --restart unless-stopped \
-  ghcr.io/neanc/alas-uv:latest
+  ghcr.io/neanc/alas-alpine-runtime:latest
 ```
 
 ## 迁移和配置
@@ -91,7 +97,7 @@ docker run -d --name alas \
 
 升级时从 [ALAS-Wheels 发布页](https://github.com/NEANC/ALAS-Wheels/releases) 取得对应架构的 ZIP 和 `SHA256SUMS`，同步更新 [Dockerfile](./Dockerfile) 里的下载地址和 `ADD --checksum`，重新构建并验证两个镜像。仓库中的 [requirements.in](./requirements.in) 和 [requirements.txt](./requirements.txt) 保留供旧版在线安装方式参考，修改它们不会改变镜像。
 
-在运行中的容器上验证精简包构建号、WebUI、根证书加载、H.264 分片解码、PNG 编解码和 ALAS 数字识别模型。试用 Alpine 时将容器名 `alas` 替换为 `alas-alpine`。
+在运行中的容器上验证精简包构建号、WebUI、根证书加载、H.264 分片解码、PNG 编解码和 ALAS 数字识别模型。试用 Slim 时将容器名 `alas` 替换为 `alas-slim`。
 
 ```bash
 docker exec alas uv pip check

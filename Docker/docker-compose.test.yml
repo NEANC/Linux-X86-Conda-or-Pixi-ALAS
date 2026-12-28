@@ -1,6 +1,6 @@
 services:
   alas:
-    image: ${ALAS_TEST_IMAGE:-ghcr.io/neanc/alas-uv:latest}
+    image: ${ALAS_TEST_IMAGE:-ghcr.io/neanc/alas-alpine-runtime:latest}
     container_name: alas-test
 
     environment:

@@ -1,10 +1,11 @@
-ARG RUNTIME=slim
+ARG RUNTIME=alpine
 
 FROM scratch AS wheels
 ADD --checksum=sha256:98269cfc89758ad9fbdd7fadbc4c3dd5616ece28d2503d35ba387f35b74cea72 \
     https://github.com/NEANC/ALAS-Wheels/releases/download/cp312-runtime-1/ALAS-cp312-linux_x86_64.zip /runtime.zip
 
 FROM python:3.12.16-slim-bookworm AS runtime-slim
+LABEL org.opencontainers.image.title="ALAS Python 3.12 + uv"
 
 RUN set -eu; \
     export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" \
@@ -42,6 +43,7 @@ ln -s /usr/local/lib/libpython3.12.so.1.0 "/runtime$lib/libpython3.12.so.1.0"
 SH
 
 FROM alpine:3.25 AS runtime-alpine
+LABEL org.opencontainers.image.title="ALAS-Alpine-Runtime"
 RUN apk add --no-cache bash ca-certificates curl git iproute2 tzdata
 COPY --from=glibc /runtime/ /
 COPY --from=runtime-slim /usr/local/ /usr/local/
@@ -50,8 +52,7 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_DIR=/etc/ssl/certs
 
 FROM runtime-${RUNTIME} AS final
-LABEL org.opencontainers.image.title="ALAS Python 3.12 + uv" \
-      org.opencontainers.image.source="https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS"
+LABEL org.opencontainers.image.source="https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS"
 
 ENV ALAS_DIR=/AzurLaneAutoScript \
     LANG=C.UTF-8 \
