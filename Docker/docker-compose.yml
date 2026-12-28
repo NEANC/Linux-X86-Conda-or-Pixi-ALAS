@@ -1,6 +1,6 @@
 services:
   alas:
-    image: ghcr.io/neanc/alas-uv:latest
+    image: ghcr.io/neanc/alas-alpine-runtime:latest
     container_name: alas
     restart: unless-stopped
     environment:

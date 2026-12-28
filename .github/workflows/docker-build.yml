@@ -11,14 +11,6 @@ on:
       - ".dockerignore"
       - ".github/workflows/docker-build.yml"
   workflow_dispatch:
-    inputs:
-      runtime:
-        description: 选择要构建和验证的运行镜像
-        type: choice
-        default: slim
-        options:
-          - slim
-          - alpine
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,16 +21,14 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/alas-uv
-  IMAGE_TAG: alas-uv:ci-test
-  ARTIFACT_NAME: alas-uv-image.tar.gz
+  IMAGE_NAME: ${{ github.repository_owner }}/alas-alpine-runtime
+  IMAGE_TAG: alas-alpine-runtime:ci-test
+  ARTIFACT_NAME: alas-alpine-runtime.tar.gz
 
 jobs:
   build:
-    name: 构建 Python 3.12 镜像
+    name: 构建 Alpine Python 3.12 镜像
     runs-on: ubuntu-latest
-    env:
-      RUNTIME: ${{ inputs.runtime || 'slim' }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v6
@@ -51,19 +41,18 @@ jobs:
         with:
           context: .
           file: Docker/Dockerfile
-          build-args: RUNTIME=${{ env.RUNTIME }}
           platforms: linux/amd64
           load: true
           tags: ${{ env.IMAGE_TAG }}
-          cache-from: type=gha,scope=alas-uv
-          cache-to: type=gha,scope=alas-uv,mode=max
+          cache-from: type=gha,scope=alas-alpine-runtime
+          cache-to: type=gha,scope=alas-alpine-runtime,mode=max
 
       - name: 导出镜像
         shell: bash
         run: |
           docker save "$IMAGE_TAG" | gzip -6 > "$ARTIFACT_NAME"
           {
-            echo "### $RUNTIME"
+            echo "### ALAS-Alpine-Runtime"
             docker image inspect --format '{{.Size}}' "$IMAGE_TAG" | awk '{printf "镜像大小 %.1f MiB\n\n", $1 / 1048576}'
             stat -c %s "$ARTIFACT_NAME" | awk '{printf "压缩归档 %.1f MiB\n", $1 / 1048576}'
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -71,7 +60,7 @@ jobs:
       - name: 上传镜像产物
         uses: actions/upload-artifact@v7
         with:
-          name: alas-uv-image
+          name: alas-alpine-runtime
           path: ${{ env.ARTIFACT_NAME }}
           retention-days: 1
           compression-level: 0
@@ -90,10 +79,13 @@ jobs:
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
-          name: alas-uv-image
+          name: alas-alpine-runtime
 
       - name: 加载镜像
         run: docker load -i "$ARTIFACT_NAME"
+
+      - name: 确认发布镜像使用 Alpine
+        run: docker run --rm --network none "$IMAGE_TAG" test -s /etc/alpine-release
 
       - name: 克隆 ALAS 仓库
         uses: actions/checkout@v6
@@ -139,15 +131,16 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: latest=${{ github.event_name == 'push' && 'auto' || 'false' }}
           tags: |
             type=semver,pattern={{raw}}
-            type=sha,prefix=,format=short
+            type=sha,prefix=,format=short,enable=${{ github.event_name == 'pull_request' }}
             type=raw,value=pr-${{ github.event.number }},enable=${{ github.event_name == 'pull_request' }}
 
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
-          name: alas-uv-image
+          name: alas-alpine-runtime
 
       - name: 推送镜像到 Registry
         env:
