@@ -11,14 +11,6 @@ on:
       - ".dockerignore"
       - ".github/workflows/docker-build.yml"
   workflow_dispatch:
-    inputs:
-      runtime:
-        description: 选择要构建和验证的运行镜像
-        type: choice
-        default: alpine
-        options:
-          - alpine
-          - slim
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,10 +27,8 @@ env:
 
 jobs:
   build:
-    name: 构建 Python 3.12 镜像
+    name: 构建 Alpine Python 3.12 镜像
     runs-on: ubuntu-latest
-    env:
-      RUNTIME: ${{ inputs.runtime || 'alpine' }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v6
@@ -51,7 +41,6 @@ jobs:
         with:
           context: .
           file: Docker/Dockerfile
-          build-args: RUNTIME=${{ env.RUNTIME }}
           platforms: linux/amd64
           load: true
           tags: ${{ env.IMAGE_TAG }}
@@ -63,7 +52,7 @@ jobs:
         run: |
           docker save "$IMAGE_TAG" | gzip -6 > "$ARTIFACT_NAME"
           {
-            echo "### $RUNTIME"
+            echo "### ALAS-Alpine-Runtime"
             docker image inspect --format '{{.Size}}' "$IMAGE_TAG" | awk '{printf "镜像大小 %.1f MiB\n\n", $1 / 1048576}'
             stat -c %s "$ARTIFACT_NAME" | awk '{printf "压缩归档 %.1f MiB\n", $1 / 1048576}'
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -96,7 +85,6 @@ jobs:
         run: docker load -i "$ARTIFACT_NAME"
 
       - name: 确认发布镜像使用 Alpine
-        if: inputs.runtime != 'slim'
         run: docker run --rm --network none "$IMAGE_TAG" test -s /etc/alpine-release
 
       - name: 克隆 ALAS 仓库

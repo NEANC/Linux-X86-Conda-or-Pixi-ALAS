@@ -1,18 +1,16 @@
-ARG RUNTIME=alpine
-
 FROM scratch AS wheels
 ADD --checksum=sha256:98269cfc89758ad9fbdd7fadbc4c3dd5616ece28d2503d35ba387f35b74cea72 \
     https://github.com/NEANC/ALAS-Wheels/releases/download/cp312-runtime-1/ALAS-cp312-linux_x86_64.zip /runtime.zip
 
-FROM python:3.12.16-slim-bookworm AS runtime-slim
-LABEL org.opencontainers.image.title="ALAS Python 3.12 + uv"
+# 仅在构建阶段准备 CPython、ADB 与 wheel 所需的 glibc 库。
+FROM python:3.12.16-slim-bookworm AS builder
 
 RUN set -eu; \
     export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" \
            https_proxy="${https_proxy:-${HTTPS_PROXY:-${HTTP_PROXY:-}}}" \
            no_proxy="${no_proxy:-${NO_PROXY:-}}"; \
     apt-get update; \
-    apt-get install -y --no-install-recommends adb ca-certificates curl git iproute2 libgomp1; \
+    apt-get install -y --no-install-recommends adb libgomp1; \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
@@ -26,7 +24,6 @@ RUN --network=none --mount=from=wheels,target=/input --mount=type=tmpfs,target=/
     && uv pip check
 
 # PyAV 和自编译的原生库需要 glibc，保留 Debian 的加载器和库目录。
-FROM runtime-slim AS glibc
 RUN <<'SH'
 set -eu
 lib=/lib/x86_64-linux-gnu
@@ -42,19 +39,16 @@ done
 ln -s /usr/local/lib/libpython3.12.so.1.0 "/runtime$lib/libpython3.12.so.1.0"
 SH
 
-FROM alpine:3.25 AS runtime-alpine
-LABEL org.opencontainers.image.title="ALAS-Alpine-Runtime"
+FROM alpine:3.25
+LABEL org.opencontainers.image.title="ALAS-Alpine-Runtime" \
+      org.opencontainers.image.source="https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS"
 RUN apk add --no-cache bash ca-certificates curl git iproute2 tzdata
-COPY --from=glibc /runtime/ /
-COPY --from=runtime-slim /usr/local/ /usr/local/
-COPY --from=runtime-slim /opt/ /opt/
+COPY --from=builder /runtime/ /
+COPY --from=builder /usr/local/ /usr/local/
+COPY --from=builder /opt/venv/ /opt/venv/
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
-    SSL_CERT_DIR=/etc/ssl/certs
-
-FROM runtime-${RUNTIME} AS final
-LABEL org.opencontainers.image.source="https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS"
-
-ENV ALAS_DIR=/AzurLaneAutoScript \
+    SSL_CERT_DIR=/etc/ssl/certs \
+    ALAS_DIR=/AzurLaneAutoScript \
     LANG=C.UTF-8 \
     VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:${PATH}" \
